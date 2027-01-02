@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Contenido privado</title>
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:20px;background:#1f6fb5;color:#1b2733;font:17px/1.45 system-ui,sans-serif}
+form{background:#fff;border-radius:16px;padding:28px;width:min(100%,400px)}
+h1{font-size:28px;line-height:1.1;margin:0 0 6px;letter-spacing:-.02em}
+p{margin:0 0 18px;color:#4b5966}
+label{display:block;font-weight:700}
+#c{width:100%;font:inherit;font-size:18px;min-height:50px;margin:6px 0 14px;padding:0 14px;border:2px solid #87929c;border-radius:10px;background:#fff;color:#1b2733}
+.r{display:flex;gap:10px;align-items:center;font-weight:400;font-size:16px;min-height:44px;margin-bottom:10px}
+.r input{width:20px;height:20px;accent-color:#1f6fb5}
+button{width:100%;min-height:52px;border:0;border-radius:10px;background:#b9500a;color:#fff;font:700 18px system-ui,sans-serif;cursor:pointer}
+button:disabled{opacity:.7;cursor:wait}
+:focus-visible{outline:3px solid #1f6fb5;outline-offset:2px}
+#e{color:#b3261e;font-weight:600;margin:14px 0 0}#e:empty{display:none}
+</style>
+</head>
+<body>
+<form id="f"><h1>Contenido privado</h1><p>Escribe tu contraseña para entrar.</p>
+<label for="c">Contraseña</label><input id="c" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required autofocus>
+<label class="r"><input id="m" type="checkbox">Mantener la sesión 30 días en este dispositivo</label>
+<button id="b">Entrar</button><p id="e" role="alert"></p></form>
+<script>
+{
+const $ = i => document.getElementById(i), BASE = '/privado/', di = m => { $('e').textContent = m; };
+const by = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const bd = () => new Promise((ok, no) => { const r = indexedDB.open('privado', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const op = async (modo, f) => { const d = await bd(); return new Promise((ok, no) => { const r = f(d.transaction('k', modo).objectStore('k')); r.onsuccess = () => { ok(r.result); d.close(); }; r.onerror = () => no(r.error); }); };
+async function abre() { // con la clave guardada, el service worker entrega la página pedida
+  await navigator.serviceWorker.register(BASE + 'sw.js', { scope: BASE });
+  await navigator.serviceWorker.ready;
+  if (location.pathname.endsWith('/salir')) location.replace(BASE); else location.reload();
+}
+$('f').onsubmit = async ev => {
+  ev.preventDefault(); di(''); $('b').disabled = true; $('b').textContent = 'Comprobando…';
+  try {
+    const a = await (await fetch(BASE + 'acceso.json', { cache: 'no-store' })).json();
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode($('c').value.trim().normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
+    const kek = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: by(a.sal), iterations: a.vueltas }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    let raw = null;
+    for (const x of a.llaves) { const b = by(x); try { raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12) }, kek, b.slice(12)); break; } catch {} }
+    if (!raw) { di('La contraseña no es correcta.'); $('c').select(); return; }
+    const k = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+    await op('readwrite', s => s.put({ k, hasta: Date.now() + ($('m').checked ? 30 * 24 : 12) * 36e5 }, 'k'));
+    sessionStorage.removeItem('intento'); await abre();
+  } catch (x) { console.error(x); di('No se ha podido entrar. Revisa la conexión y prueba otra vez.'); }
+  finally { $('b').disabled = false; $('b').textContent = 'Entrar'; }
+};
+(async () => {
+  if (!('serviceWorker' in navigator) || !window.crypto?.subtle) { di('Este navegador, o su modo incógnito, no permite abrir el contenido. Prueba en una ventana normal.'); $('b').disabled = true; return; }
+  // Recarga forzada con la sesión abierta: se vuelve a entrar sin pedir la contraseña (una sola vez)
+  try { const g = await op('readonly', s => s.get('k')); if (g && g.hasta > Date.now() && !sessionStorage.getItem('intento')) { sessionStorage.setItem('intento', 1); await abre(); } else sessionStorage.removeItem('intento'); } catch {}
+})();
+}
+</script>
+</body>
+</html>
